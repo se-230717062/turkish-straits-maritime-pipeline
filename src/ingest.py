@@ -52,7 +52,7 @@ HTTP_TIMEOUT = int(os.environ.get("HTTP_TIMEOUT", "30"))
 BACKOFF_BASE = 2  # seconds; delay = BACKOFF_BASE * 2**(attempt-1)
 
 # ---- healing (M5). Each constant is justified in docs/pipeline.md.
-OVERLAP_HOURS = int(os.environ.get("OVERLAP_HOURS", "24"))        # re-fetch this much already-landed data: forecasts of past hours get revised
+OVERLAP_HOURS = int(os.environ.get("OVERLAP_HOURS", "30"))        # re-fetch this much already-landed data: forecasts of past hours get revised
 SOURCE_MEMORY_DAYS = 92                                           # Open-Meteo marine: past_days is at most 92; older hours cannot be fetched
 FIRST_RUN_PAST_DAYS = int(os.environ.get("FIRST_RUN_PAST_DAYS", "2"))  # no landed file yet: same window as M1
 AIS_GAP_WARN_HOURS = float(os.environ.get("AIS_GAP_WARN_HOURS", "3"))  # AIS has no history: warn when the last window is older than this
