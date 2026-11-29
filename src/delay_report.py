@@ -66,7 +66,12 @@ def marine_report(files, out):
         n, c, m = rows[name]
         out("    %-30s %8d %8d %7.0f%% %12.2f" % (name, n, c, 100.0 * c / n if n else 0.0, m))
     out("  oldest age at which a value still changed: %s" % ("none seen" if last_changed_age is None else "%.0f h" % last_changed_age))
-    out("  -> the overlap must reach back at least that far (OVERLAP_HOURS in ingest.py, now %s)." % "24")
+    try:
+        from ingest import OVERLAP_HOURS
+        now = "%d h" % OVERLAP_HOURS
+    except ImportError:                  # ingest.py needs requests and websocket-client; the report itself does not
+        now = "see OVERLAP_HOURS in ingest.py"
+    out("  -> the overlap must reach back at least that far (OVERLAP_HOURS in ingest.py, now %s)." % now)
 
 
 def ais_report(files, out):

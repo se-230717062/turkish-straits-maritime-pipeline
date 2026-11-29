@@ -25,14 +25,15 @@
 | Decision | Our choice | Why |
 |---|---|---|
 | Ingestion: where each run starts | Marine: `past_days` from the newest landed marine file (`plan_marine_window` in `ingest.py`). AIS: a fresh 10-minute window | A file exists only after a fully valid fetch, so "newest file" is "last success". AIS is a live stream: there is nothing to ask for "since" |
-| Overlap | 24 hours (`OVERLAP_HOURS`) | Forecasts of past hours are revised between fetches (M2: 177 keys differ across files). See the delay table below |
+| Overlap | 30 hours (`OVERLAP_HOURS` in `ingest.py`; the first version used 24) | Forecasts of past hours are revised between fetches (M2: 177 keys differ across files). See the delay table below. <<FILL: the line of that table that justifies 30 h rather than 24 h>> |
 | Loading | Full reload of all raw files on every run | Simple and correct; `load.py` prints its time (below). The upsert is idempotent, so a reload changes nothing unless a file is new |
 | Version rule | `retrieved_at` (= the run time that stamped the file); upsert guarded with `WHERE excluded.retrieved_at > <table>.retrieved_at` | The source has no version stamp of its own. The guard means an old file loaded later cannot undo a newer value (drill 5) |
 | Cleaning | Full rebuild of the cleaned layer inside one transaction on every run | Flags are always computed on the whole history. Old flags may change as history grows: `unusual_high` uses each wave point's median and MAD over all its readings, and the speed fence uses all positions |
 | The clock | `--run-time` (default: now) is passed to every step; file names, "since" and freshness all come from it. `datetime.now()` appears only in `db.parse_run_time` (the default) and in `run_pipeline.py` for `started_at` / `finished_at` | A rerun with the same run time gives identical tables; a backfill is a rerun |
-| Schedule | Hourly, pipeline at minute 7, monitor at minute 20 | AIS is live and sampled for 10 minutes per run, so hourly gives a sample every hour. Open-Meteo allows far more calls than we use (8 calls per run, about 192 a day against a free-tier limit of about 10,000; confirm in `docs/sources.md`); its model updates a few times a day, so most hourly fetches repeat values, which the idempotent load absorbs |
+| Schedule | Hourly, pipeline at minute 7, monitor at minute 20 | AIS is live and sampled for 10 minutes per run, so hourly gives a sample every hour. Open-Meteo's free tier allows fewer than 10,000 calls per day, 5,000 per hour and 600 per minute (its terms of use, open-meteo.com/en/terms, checked 2026-11-28). A run is one request with 8 locations: at most 8 calls, 192 a day even if every location counts as a call. The wave models behind the Marine API update every 6 hours (ECMWF WAM, GFS Wave) or every 12 hours (MFWAM, DWD EWAM) according to its documentation, so most hourly fetches repeat values, which the idempotent load absorbs |
 | Lock | `O_CREAT \| O_EXCL` file `data/pipeline.lock`, removed in `finally`; a lock whose process is gone (or older than 6 h) is taken over | A crash or power loss must not block the schedule forever |
-| Timeouts | ingest 1500 s, load 600 s, clean 600 s, validate 300 s | ingest is AIS collection (600 s) plus HTTP retries (at most 5 x 30 s plus back-off); the others take seconds today, a timeout is a hang |
+| Timeouts | ingest 1500 s, load 600 s, clean 600 s, validate 300 s | ingest is the AIS window (600 s, always run to its end, see the next row) plus HTTP retries (at most 5 x 30 s plus back-off); the others take seconds today, a timeout is a hang |
+| AIS connection trouble | A dropped or failed connection is retried with a back-off of 2, 4, 8, 16, then 30 s, until the window (`AIS_COLLECT_SECONDS`, 600) ends. 0 messages in the whole window: exit 1. Some messages: the file is kept, the run succeeds, a `WARNING` names the number of reconnects. A bad key stops at once | The first version gave up after 5 attempts, about 2 minutes into a 10-minute window, and lost the whole hour (22 of 48 hours had no AIS, 6 of them a sleeping laptop). A window with some positions is still evidence; an empty one is a failure the runner must see |
 
 ### How late our data arrives
 Produced by `python src/delay_report.py` on the landed raw files (paste the output):
@@ -40,14 +41,14 @@ Produced by `python src/delay_report.py` on the landed raw files (paste the outp
 <<FILL: output of python src/delay_report.py after the seven days>>
 ```
 Reading it: the marine series is a forecast window, so most readings are fetched *before* the hour they describe (negative delay) and
-re-fetched later, when they are revised. The "oldest age at which a value still changed" line is the minimum overlap; `OVERLAP_HOURS = 24`
-is kept if that line is below 24 h and raised if not. AIS positions arrive within the window of the run that fetched them and are never revised.
+re-fetched later, when they are revised. The "oldest age at which a value still changed" line is the minimum overlap; `OVERLAP_HOURS`
+(30 in `ingest.py`) must be at least that long. AIS positions arrive within the window of the run that fetched them and are never revised.
 
 ### Loading time
 `load.py` prints `load time: X s for N raw files`. <<FILL: today's value and the estimate: with t seconds per file and 48 new files a day, the 600 s timeout is reached after about (600 / 2) / (48 t) days; at that point switch to a manifest of loaded files>>
 
 ### The source's memory
-- **Open-Meteo marine**: `past_days` is at most 92 (documented), and the past hours come from archived forecasts. An outage longer than 92 days loses the oldest hours; `ingest.py` then lands what exists and exits non-zero with a message starting `GAP:` naming the lost window. Shorter outages are healed by the next run (`past_days` is computed from the gap).
+- **Open-Meteo marine**: `past_days` is documented as an integer from 0 to 92 (Marine API documentation, checked 2026-11-28), and it describes the past days as "recently archived forecasts". An outage longer than 92 days loses the oldest hours; `ingest.py` then lands what exists and exits non-zero with a message starting `GAP:` naming the lost window. Shorter outages are healed by the next run (`past_days` is computed from the gap).
 - **AISStream**: no history at all. Every missed run loses that 10-minute window of vessel positions for good. `ingest.py` prints a `WARNING` when the last AIS window is older than 3 h, and `monitor.py` raises an ALARM for every hour without positions.
 
 ## 3. Operations
@@ -110,6 +111,8 @@ Each of the four monitor checks was also made to ALARM on purpose (`src/checks_m
 
 ## 5. What can still go wrong
 - **The machine is off or asleep.** The schedule stops. `monitor.py` runs on the same machine, so when the whole machine is off nothing alarms until it is back; only the next run's gap check shows it. An outside heartbeat (a free uptime service that expects a ping) would close this and is not built.
+- **A laptop that sleeps loses AIS windows.** The scheduling machine is a MacBook: while it sleeps no run starts, and AIS cannot be fetched afterwards. `monitor.py` keeps an ALARM on `completeness: AIS hours` for every such hour until it leaves the 48-hour window; that ALARM is a true report of lost data, not a fault of the monitor.
+- **A dead stream still ends the window.** If AISStream never delivers during a whole window the run fails (exit 1, no file); if it delivers only for part of it the run succeeds with a partial window and a `WARNING`, so a thin hour is visible in the log but not in the exit code.
 - **AIS has no history.** Every missed run loses vessel positions permanently; we notice (ALARM) but cannot recover.
 - **A sample, not a record.** AIS is a 10-minute window per hour: it says nothing about the other 50 minutes, and waiting durations stay unmeasurable.
 - **Silent source changes.** If Open-Meteo changes a variable or the AISStream message format, the data still lands; the loader quarantines what it cannot parse and `validate.py` counts them, but a renamed field that still parses would pass.

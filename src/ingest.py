@@ -141,6 +141,71 @@ def request_with_retry(session: requests.Session, url: str, params: dict) -> req
 
 
 # ---------------------------------------------------------------- source 1: AISStream
+class AisFrameError(Exception):
+    """AISStream sent an error frame that is not an authentication problem (treated like a dropped connection)."""
+
+
+RECONNECT_MAX_DELAY = 30  # seconds: the back-off between reconnects grows 2, 4, 8, 16 and then stays here
+
+
+def collect_ais(fh, subscription: str, deadline: float, connect=None, sleep=None, clock=None) -> dict:
+    """Write AIS frames to fh until `deadline` (a clock() value). Connection trouble never ends the window early.
+
+    A failed or dropped connection is retried with a capped back-off until the deadline; a connection that delivered
+    messages resets the back-off. Only an authentication problem is raised at once (AuthError). The caller decides what
+    the collected count means. Returns {"count", "reconnects", "last_error"}. `connect`, `sleep` and `clock` can be
+    replaced in tests, so the reconnect logic is checked without a network (src/checks_ais.py).
+    """
+    connect = connect or websocket.create_connection
+    sleep = sleep or time.sleep          # looked up at call time, so tests can replace the clock
+    clock = clock or time.monotonic
+    count = reconnects = failures = 0
+    last_error = None
+    while clock() < deadline:
+        ws = None
+        try:
+            ws = connect(AIS_URL, timeout=15)
+            ws.send(subscription)
+            ws.settimeout(15)
+            log.info("AIS: connected, collecting until deadline")
+            while clock() < deadline:
+                try:
+                    msg = ws.recv()
+                except websocket.WebSocketTimeoutException:
+                    continue  # no traffic in this window; keep waiting
+                raw = msg if isinstance(msg, bytes) else msg.encode("utf-8")
+                # inspect (not modify) to catch error frames
+                try:
+                    parsed = json.loads(raw)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, dict) and "error" in parsed:
+                    err = str(parsed["error"])
+                    if "key" in err.lower() or "auth" in err.lower():
+                        raise AuthError(f"AISStream rejected the API key: {err}")
+                    raise AisFrameError(f"AISStream error: {err}")
+                fh.write(raw + b"\n")  # saved exactly as received
+                count += 1
+                failures = 0            # a connection that delivers messages is a healthy one
+        except AuthError:
+            raise
+        except (websocket.WebSocketException, ConnectionError, OSError, AisFrameError) as exc:
+            failures += 1
+            reconnects += 1
+            last_error = repr(exc)
+            delay = min(BACKOFF_BASE * 2 ** (failures - 1), RECONNECT_MAX_DELAY, max(deadline - clock(), 0))
+            log.warning("AIS: connection problem %s - reconnecting in %.0f s (%d messages so far, %.0f s of the window left)",
+                        last_error, delay, count, max(deadline - clock(), 0))
+            sleep(delay)
+        finally:
+            if ws is not None:
+                try:
+                    ws.close()
+                except Exception:
+                    pass
+    return {"count": count, "reconnects": reconnects, "last_error": last_error}
+
+
 def ingest_ais(run_time) -> dict:
     api_key = os.environ.get("AISSTREAM_API_KEY")
     if not api_key:
@@ -159,62 +224,21 @@ def ingest_ais(run_time) -> dict:
                     "positions of that period are lost for good.", (run_time - last).total_seconds() / 3600.0, format_run_time(last))
     path, fh = open_new_file("ais", "jsonl", run_time)
     deadline = time.monotonic() + AIS_COLLECT_SECONDS
-    count = 0
-    failures = 0
     try:
         with fh:
-            while time.monotonic() < deadline:
-                ws = None
-                try:
-                    ws = websocket.create_connection(AIS_URL, timeout=15)
-                    ws.send(subscription)
-                    ws.settimeout(15)
-                    log.info("AIS: connected, collecting until deadline")
-                    while time.monotonic() < deadline:
-                        try:
-                            msg = ws.recv()
-                        except websocket.WebSocketTimeoutException:
-                            continue  # no traffic in this window; keep waiting
-                        if isinstance(msg, bytes):
-                            raw = msg
-                        else:
-                            raw = msg.encode("utf-8")
-                        # inspect (not modify) to catch error frames
-                        try:
-                            parsed = json.loads(raw)
-                        except ValueError:
-                            parsed = None
-                        if isinstance(parsed, dict) and "error" in parsed:
-                            err = str(parsed["error"])
-                            if "key" in err.lower() or "auth" in err.lower():
-                                raise AuthError(f"AISStream rejected the API key: {err}")
-                            raise IngestError(f"AISStream error: {err}")
-                        fh.write(raw + b"\n")  # saved exactly as received
-                        count += 1
-                    failures = 0
-                except (websocket.WebSocketException, ConnectionError, OSError) as exc:
-                    failures += 1
-                    if failures >= MAX_ATTEMPTS:
-                        raise IngestError(f"AIS stream: giving up after {MAX_ATTEMPTS} reconnect attempts ({exc!r})")
-                    delay = BACKOFF_BASE * 2 ** (failures - 1)
-                    log.warning("AIS: connection problem %r - reconnect %d/%d in %ds",
-                                exc, failures, MAX_ATTEMPTS - 1, delay)
-                    time.sleep(delay)
-                finally:
-                    if ws is not None:
-                        try:
-                            ws.close()
-                        except Exception:
-                            pass
+            stats = collect_ais(fh, subscription, deadline)
     except IngestError:
-        if count == 0 and path.exists():
+        if path.exists() and path.stat().st_size == 0:
             path.unlink()  # remove the empty file we just created
         raise
-
-    if count == 0:
+    if stats["count"] == 0:
         path.unlink(missing_ok=True)
-        raise IngestError("AIS stream connected but delivered 0 messages (empty result).")
-    return {"files": 1, "records": count, "path": str(path.relative_to(ROOT))}
+        raise IngestError("AIS stream delivered 0 messages in %d s (%d reconnect attempts, last error: %s)" % (
+            AIS_COLLECT_SECONDS, stats["reconnects"], stats["last_error"]))
+    if stats["reconnects"]:
+        log.warning("AIS: %d reconnect(s) during the window; kept the %d messages collected (last error: %s)",
+                    stats["reconnects"], stats["count"], stats["last_error"])
+    return {"files": 1, "records": stats["count"], "path": str(path.relative_to(ROOT)), "reconnects": stats["reconnects"]}
 
 
 # ---------------------------------------------------------------- source 2: Open-Meteo Marine

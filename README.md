@@ -176,7 +176,7 @@ python src/monitor.py                      # is it healthy? (run log, gaps, comp
 ```
 Schedule: hourly (pipeline at minute 7, monitor at minute 20) with cron on  Şeyma's MacBook (macOS); `ops/crontab.txt` has the exact lines, `sh ops/install_cron.sh` installs them.
 When a step fails the runner stops, exits with that step's code (124 for a timeout, 75 if another run is in progress) and records the step in `data/pipeline_log.db`; nothing after it runs, so later steps never see half-written data.
-A missed run is healed by the next one for the wave data (the request reaches back to the last landed file plus a 24-hour overlap) but not for AIS, which has no history; `monitor.py` reports both. Details, drills and what can still go wrong: [docs/pipeline.md](docs/pipeline.md).
+A missed run is healed by the next one for the wave data (the request reaches back to the last landed file plus a 30-hour overlap) but not for AIS, which has no history; `monitor.py` reports both. Details, drills and what can still go wrong: [docs/pipeline.md](docs/pipeline.md).
 
 ### Status
 M5 — pipeline running on a schedule since 2026-11-23.
