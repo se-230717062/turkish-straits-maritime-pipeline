@@ -1,7 +1,7 @@
 # Pipeline: Turkish Straits maritime pipeline
 
-> Status of this document: the design, operations and drill procedures are final. Every place marked `<<FILL>>` needs the
-> output of the real schedule (seven days of runs) and must be pasted from the machine that ran it. Nothing in a `<<FILL>>` has been measured yet.
+> Evidence in section 4 was collected on 2026-11-29 on the scheduling machine (Şeyma's MacBook, macOS) after seven days of scheduled runs.
+> The only part filled in at tagging time is the last `monitor.py` output.
 
 ## 1. The graph
 ```
@@ -25,7 +25,7 @@
 | Decision | Our choice | Why |
 |---|---|---|
 | Ingestion: where each run starts | Marine: `past_days` from the newest landed marine file (`plan_marine_window` in `ingest.py`). AIS: a fresh 10-minute window | A file exists only after a fully valid fetch, so "newest file" is "last success". AIS is a live stream: there is nothing to ask for "since" |
-| Overlap | 30 hours (`OVERLAP_HOURS` in `ingest.py`; the first version used 24) | Forecasts of past hours are revised between fetches (M2: 177 keys differ across files). See the delay table below. <<FILL: the line of that table that justifies 30 h rather than 24 h>> |
+| Overlap | 30 hours (`OVERLAP_HOURS` in `ingest.py`; the first version used 24) | Forecasts of past hours are revised between fetches (M2: 177 keys differ across files). See the delay table below. The line "oldest age at which a value still changed: 27 h" is longer than the 24 h of the first version; 30 h covers it with 3 h to spare. (Revisions at an age of 24 to 48 h are rare: 3 of 11,704 pairs, at most 0.02 m.) |
 | Loading | Full reload of all raw files on every run | Simple and correct; `load.py` prints its time (below). The upsert is idempotent, so a reload changes nothing unless a file is new |
 | Version rule | `retrieved_at` (= the run time that stamped the file); upsert guarded with `WHERE excluded.retrieved_at > <table>.retrieved_at` | The source has no version stamp of its own. The guard means an old file loaded later cannot undo a newer value (drill 5) |
 | Cleaning | Full rebuild of the cleaned layer inside one transaction on every run | Flags are always computed on the whole history. Old flags may change as history grows: `unusual_high` uses each wave point's median and MAD over all its readings, and the speed fence uses all positions |
@@ -38,14 +38,39 @@
 ### How late our data arrives
 Produced by `python src/delay_report.py` on the landed raw files (paste the output):
 ```
-<<FILL: output of python src/delay_report.py after the seven days>>
+MARINE: 129 files
+  window of each file, in hours relative to the file time (negative = in the past, positive = still ahead):
+    2026-11-23T19:59:37Z  from   -44.0 h to    +3.0 h
+    2026-11-23T20:17:04Z  from   -44.3 h to    +2.7 h
+    2026-11-23T21:17:03Z  from   -45.3 h to    +1.7 h
+    2026-11-23T22:17:03Z  from   -46.3 h to    +0.7 h
+    2026-11-23T23:17:05Z  from   -47.3 h to    -0.3 h
+    2026-11-24T00:17:02Z  from   -24.3 h to   +22.7 h
+    ... (120 per-file lines omitted here; the report prints one line for every file)
+    2026-11-29T11:07:00Z  from   -35.1 h to   +11.9 h
+    2026-11-29T12:07:00Z  from   -36.1 h to   +10.9 h
+    2026-11-29T13:07:00Z  from   -37.1 h to    +9.9 h
+  revisions: the same (point, hour) in two consecutive files, by the age of the hour at the earlier fetch:
+    age at earlier fetch              pairs  changed    share max change m
+    forecast (hour still ahead)       11912      386       3%         0.24
+    0-6 h old                          6144      408       7%         0.78
+    6-24 h old                        18432     1089       6%         0.52
+    24-48 h old                       11704        3       0%         0.02
+    48 h or older                         0        0       0%         0.00
+  oldest age at which a value still changed: 27 h
+  -> the overlap must reach back at least that far (OVERLAP_HOURS in ingest.py, now 24).
+AIS: 90 files
+  19896 positions: observed between -18 s and +619 s after the file's start stamp
+  -> AIS arrives in real time and never revised: no overlap, but a missed run cannot be recovered.
 ```
+The report was run before the overlap was raised from 24 to 30 h, which is why its last line still says 24. The per-file lines are shortened here.
+
 Reading it: the marine series is a forecast window, so most readings are fetched *before* the hour they describe (negative delay) and
 re-fetched later, when they are revised. The "oldest age at which a value still changed" line is the minimum overlap; `OVERLAP_HOURS`
 (30 in `ingest.py`) must be at least that long. AIS positions arrive within the window of the run that fetched them and are never revised.
 
 ### Loading time
-`load.py` prints `load time: X s for N raw files`. <<FILL: today's value and the estimate: with t seconds per file and 48 new files a day, the 600 s timeout is reached after about (600 / 2) / (48 t) days; at that point switch to a manifest of loaded files>>
+`load.py` prints `load time: X s for N raw files`. On 2026-11-28 (run `7b969db7`): `load time: 0.45 s for 176 raw files (16115 AIS records, 39552 wave readings read)`, so t = 0.45 / 176 = 0.0026 s per file. With 48 new files a day (two sources, hourly) the 600 s timeout is reached after about (600 / 2) / (48 x 0.0026) = 2,400 days, roughly 6.7 years; far beyond this project, so a full reload stays. If the load time ever passes 60 s, switch to a manifest of loaded files.
 
 ### The source's memory
 - **Open-Meteo marine**: `past_days` is documented as an integer from 0 to 92 (Marine API documentation, checked 2026-11-28), and it describes the past days as "recently archived forecasts". An outage longer than 92 days loses the oldest hours; `ingest.py` then lands what exists and exits non-zero with a message starting `GAP:` naming the lost window. Shorter outages are healed by the next run (`past_days` is computed from the gap).
@@ -62,7 +87,7 @@ re-fetched later, when they are revised. The "oldest age at which a value still 
 
 ## 4. Evidence
 ### The schedule
-Machine: <<FILL: whose machine, operating system>>. Interval: hourly (minute 7, monitor minute 20). File: `ops/crontab.txt`. Started: <<FILL: date>>.
+Machine: Şeyma's MacBook Pro, macOS (cron). Interval: hourly (minute 7, monitor minute 20). File: `ops/crontab.txt`. First scheduled run: 2026-11-23T20:07Z (the run log starts at 19:41Z with two manual runs). The machine must stay on and plugged in; `caffeinate -s` only prevents sleep on mains power.
 
 ### The run log
 ```sql
@@ -73,24 +98,103 @@ FROM pipeline_run;
 SELECT step, exit_code, COUNT(*) AS n FROM pipeline_run WHERE exit_code <> 0 GROUP BY step, exit_code;
 ```
 ```
-<<FILL: output of the two queries, and the cause of each failure>>
+first_run          last_run           runs  days  failed_steps
+-----------------  -----------------  ----  ----  ------------
+2026-11-23T19:41Z  2026-11-29T13:07Z  137   7     45
+
+step           exit_code  n
+-------------  ---------  --
+src/ingest.py  1          44
+src/load.py    1          1
 ```
+Causes of the 45 failed steps:
+- **43 x `src/ingest.py`: AIS connection timeout.** `AIS stream: giving up after 5 reconnect attempts (WebSocketTimeoutException('Connection timed out'))`, about two minutes into the window (the log has two lines per such failure: `grep -c` printed 86). The runner stopped at ingest each time and nothing after it ran; the next hourly run rebuilt everything. Fixed on 2026-11-29 (commit `fca3d84`): a dropped connection is retried until the window ends.
+- **1 x `src/ingest.py`: `AISSTREAM_API_KEY is not set`.** A manual run on 2026-11-23T19:41Z, before the `.env` file existed (this is also drill 1 in real life).
+- **1 x `src/load.py`: no raw files found.** A manual `--skip-ingest` run on 2026-11-23T19:41Z, before any raw data had been landed.
+
+The 137 runs are the scheduled hourly runs plus a few manual ones; the query counts every run, scheduled or not.
 
 ### Missed runs
-What we do: disable the schedule for at least two days (`crontab -r` after saving `crontab -l > /tmp/saved`, then `crontab /tmp/saved` to resume;
-or shut the computer down), so that at least two scheduled runs in a row are missed and the gap is longer than the one-day forecast horizon.
-Before the next run, and again after it, record what `python src/monitor.py` says (its completeness checks are the queries of Appendix C: `WAVE_COMPLETENESS_SQL` and `AIS_COMPLETENESS_SQL` in `src/monitor.py`).
-Expected: before, ALARM on `gaps between runs` and on `completeness: AIS hours`
-(and on `completeness: wave hours` if the outage exceeded the forecast horizon); after, the gap ALARM stays (the gap happened) until it leaves the 7-day window,
-the wave completeness ALARM is gone (healed), and the AIS completeness ALARM stays (AIS has no history: those hours are lost for good).
+**What happened.** This was not planned. On 2026-11-27 the MacBook was running on battery (the charger had been pulled out by accident) and went to sleep; `pmset -g log` shows it asleep until `2026-11-27 13:36:27 +0300 Wake from Deep Idle ... lid ... Using BATT`. The runs of 06:07Z, 07:07Z, 08:07Z, 09:07Z and 10:07Z (five in a row, 09:07 to 13:07 local) never started; the next one, 11:07Z (14:07 local), ran normally. We could not afford the two-day outage this section originally planned, so we report this real gap and say plainly that it was not deliberate.
+
+**Before the next run** (2026-11-27, shortly before the 14:07 local run), AIS positions per hour from the database:
 ```
-<<FILL: monitor.py output before, ingest log line "asking for past_days=...", monitor.py output after>>
+saat_utc       ais_kayit
+2026-11-27T02  240
+2026-11-27T03  293
+2026-11-27T04  316
+2026-11-27T05  263
+2026-11-27T06  0
+2026-11-27T07  0
+2026-11-27T08  0
+2026-11-27T09  0
+2026-11-27T10  0
+2026-11-27T11  0      (the 11:07Z run had not happened yet)
 ```
+`python src/monitor.py --now 2026-11-27T10:30Z` (what the monitor reports inside the gap):
+```
+monitor time: 2026-11-27T10:30Z
+ALARM  last success                       last fully successful run 2026-11-27T05:07Z, 5.4 h before now (limit 3 h)
+PASS   gaps between runs                  no gap above 2.5 h in the last 7 days
+PASS   completeness: wave hours           all 8 points have a value in every hour 2026-11-25T10:00Z .. 2026-11-27T10:00Z
+ALARM  completeness: AIS hours            28 hour(s) without AIS positions, lost for good (no history at the source), e.g. 2026-11-25T12:00Z
+PASS   freshness: wave per point          every point has a value up to or beyond now - 6 h
+ALARM  freshness: newest landed file      too old (limit 3 h): [('AIS', '2026-11-27T05:07:01Z', 5.38), ('marine', '2026-11-26T23:17:02Z', 11.2)]
+```
+**After the next run**, `python src/monitor.py --now 2026-11-27T11:30Z`:
+```
+monitor time: 2026-11-27T11:30Z
+PASS   last success                       last fully successful run 2026-11-27T11:07Z, 0.4 h before now (limit 3 h)
+ALARM  gaps between runs                  1 gap(s) above 2.5 h, e.g. 2026-11-27T05:07Z -> 2026-11-27T11:07Z (6.0 h)
+PASS   completeness: wave hours           all 8 points have a value in every hour 2026-11-25T11:00Z .. 2026-11-27T11:00Z
+ALARM  completeness: AIS hours            29 hour(s) without AIS positions, lost for good (no history at the source), e.g. 2026-11-25T12:00Z
+PASS   freshness: wave per point          every point has a value up to or beyond now - 6 h
+ALARM  freshness: newest landed file      too old (limit 3 h): [('marine', '2026-11-26T23:17:02Z', 12.2)]
+```
+(The `freshness: newest landed file` line for marine in this replay reads rows that later runs have overwritten, so it is an artefact of replaying the past, not a finding; the live `python src/monitor.py` on 2026-11-28 passed it.)
+
+**What it shows.**
+- *Detected:* inside the gap `last success` raised an ALARM (5.4 h, limit 3 h); once the run at 11:07Z existed, `gaps between runs` raised one (6.0 h).
+- *Wave data:* `completeness: wave hours` stayed PASS before and after. The marine file landed at 05:17Z reached 17.7 h into the future, so no hour was ever missing and there was nothing to heal. This outage was shorter than the forecast horizon; it does not show a heal. The heal logic (`past_days` computed from the gap, capped at 92 days) is covered by `src/checks_m5.py` (look-back windows of 1, 4 and 92 days). The self-healing `ingest.py` went live on 2026-11-28 14:28 local, so the 2026-11-27 run requested a fixed one-day window and there is no `asking for past_days=...` log line for it.
+- *AIS data:* hours 06 to 10 stay at 0 positions after the next run: AIS has no history, those windows are lost for good, and `completeness: AIS hours` keeps its ALARM until they leave the 48-hour window. The count (28, 29) is higher than the five sleeping hours because every hourly run that failed on the AIS connection timeout also left an hour without positions.
 
 ### Drills
-Run `python src/drills.py` on the scheduling machine (add `--network` for the wrong-key drill) and paste the output; the drills run in a sandbox copy and never touch the real log.
+`python src/drills.py` on the scheduling machine (`--network` adds the wrong-key drill); the drills run in a sandbox copy and never touch the real log. **Run them with `.env` moved away** (`mv .env .env.bak; python src/drills.py; mv .env.bak .env`): the script unsets the key in the environment, but `ingest.py` reads `.env` itself, so with the file present drill 1 uses the real key, runs a real ingest in the sandbox and lands a new file, which most likely made drill 2 report `database unchanged: False` on our first run (inferred from the re-run, not observed directly). With `.env` moved away it reports `True` (the same drill without ingest also changed no table: a separate check on the real raw files). Output of the run with `.env` moved away:
 ```
-<<FILL: output of python src/drills.py: drills 1 to 5; drill 6 is the missed-runs demonstration above>>
+(copy of /Users/seyma/Desktop/turkish-straits-maritime-pipeline/data/raw)
+sandbox build: exit 0
+
+### Drill 1 - credential failure (API key missing)
+exit code:    1
+closing line: PIPELINE FAILED run_id=e6e9626d at src/ingest.py (exit code 1); later steps did not run
+run log rows: [('ingest', 1)]   (expected: ingest 1, nothing after)
+
+### Drill 2 - a step fails (injected database error in clean.py)
+exit code:    1
+closing line: PIPELINE FAILED run_id=6f6318d9 at src/clean.py (exit code 1); later steps did not run
+run log rows: [('load', 0), ('clean', 1)]   (expected: load 0, clean 1, no validate)
+database unchanged by the failed run: True
+
+### Drill 3 - a step hangs (PIPELINE_DRILL=clean=hang, --timeout 4)
+exit code:    124
+closing line: PIPELINE FAILED run_id=4f503f44 at src/clean.py (exit code 124); later steps did not run
+run log rows: [('load', 0), ('clean', 124)]   (expected: load 0, clean 124)
+
+### Drill 4 - two runs at once
+exit code:    75
+closing line: PIPELINE NOT RUN: another run is in progress (lock lock). Nothing was run.
+run log rows added by the second run: 0   (expected: 0)
+
+### Drill 5 - an old file re-loaded after a newer one
+reading (point 5, 2026-11-28T02:00Z): after the newest file (0.24, '2026-11-29T16:07:00Z'); after re-loading 20261123T195937Z.json: (0.24, '2026-11-29T16:07:00Z')
+the newer value stayed: True
+
+### Drill 6 - missed runs: see the section above (a real, unplanned gap).
+
+### Drill 1b - credential failure (WRONG key against AISStream), from the earlier run with --network
+exit code:    1
+closing line: PIPELINE FAILED run_id=ab97c4be at src/ingest.py (exit code 1); later steps did not run
+run log rows: [('ingest', 1)]
 ```
 | # | Drill | What we do | Expected | What the log shows |
 |---|---|---|---|---|
@@ -106,10 +210,21 @@ Each of the four monitor checks was also made to ALARM on purpose (`src/checks_m
 
 ### monitor.py on the day we tagged
 ```
-<<FILL: paste python src/monitor.py output on the tagging day>>
+monitor time: 2026-11-29T20:13Z
+PASS   last success                       last fully successful run 2026-11-29T19:07Z, 1.1 h before now (limit 3 h)
+ALARM  gaps between runs                  2 gap(s) above 2.5 h, e.g. 2026-11-27T05:07Z -> 2026-11-27T11:07Z (6.0 h)
+PASS   completeness: wave hours           all 8 points have a value in every hour 2026-11-27T20:00Z .. 2026-11-29T20:00Z
+ALARM  completeness: AIS hours            15 hour(s) without AIS positions, lost for good (no history at the source), e.g. 2026-11-28T01:00Z
+PASS   freshness: wave per point          every point has a value up to or beyond now - 6 h
+PASS   freshness: newest landed file      AIS 2026-11-29T19:07Z (1.1 h), marine 2026-11-29T19:07Z (1.1 h)
+2 ALARM(s)
 ```
 
 ## 5. What can still go wrong
+- **Power.** `caffeinate -s` only prevents sleep on mains power; on battery the MacBook slept for five hours on 2026-11-27 (see Missed runs). The charger must stay in.
+- **The drills are not fully hermetic.** The drill script unsets the API key in the environment but `ingest.py` also reads `.env`, so the "key missing" drill needs `.env` moved away (see Drills). It should set the variable to an empty string instead; not changed before the deadline.
+- **The missed-run demonstration was accidental and short** (6 h, shorter than the forecast horizon), so a live heal of lost marine hours is not shown, only unit-tested.
+- **The monitor stays red for days.** Sleep gaps and AIS connection failures keep ALARMs on `gaps between runs` and `completeness: AIS hours` until the hours leave the 7-day and 48-hour windows; they are true reports, but a person has to know that.
 - **The machine is off or asleep.** The schedule stops. `monitor.py` runs on the same machine, so when the whole machine is off nothing alarms until it is back; only the next run's gap check shows it. An outside heartbeat (a free uptime service that expects a ping) would close this and is not built.
 - **A laptop that sleeps loses AIS windows.** The scheduling machine is a MacBook: while it sleeps no run starts, and AIS cannot be fetched afterwards. `monitor.py` keeps an ALARM on `completeness: AIS hours` for every such hour until it leaves the 48-hour window; that ALARM is a true report of lost data, not a fault of the monitor.
 - **A dead stream still ends the window.** If AISStream never delivers during a whole window the run fails (exit 1, no file); if it delivers only for part of it the run succeeds with a partial window and a `WARNING`, so a thin hour is visible in the log but not in the exit code.
