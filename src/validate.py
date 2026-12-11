@@ -18,6 +18,7 @@ from datetime import timedelta
 import clean_config as C
 from clean import name_key
 from db import connect, drill, format_run_time, parse_run_time
+from serving_checks import serving_checks
 
 PAIRS = (("vessel_clean", "vessel", "SELECT COUNT(*) FROM vessel_clean", "SELECT COUNT(*) FROM vessel"),
          ("ais_position_clean", "ais_position", "SELECT COUNT(*) FROM ais_position_clean", "SELECT COUNT(*) FROM ais_position"),
@@ -90,6 +91,7 @@ def run(db_path=None, out=print, run_time=None, rebuild=False):
         check("STOP", "foreign_key_check empty", not fk, "OK" if not fk else "%d violating rows" % len(fk))
         n_raw = con.execute(RAW_MISMATCH).fetchone()[0]
         check("STOP", "_raw columns equal the M2 values", n_raw == 0, "%d mismatching rows" % n_raw)
+        serving_checks(con, check)                       # M6: the serving layer against the core
 
         # ---- freshness measured from the run time
         last_ais = con.execute("SELECT MAX(retrieved_at) FROM ais_position").fetchone()[0]

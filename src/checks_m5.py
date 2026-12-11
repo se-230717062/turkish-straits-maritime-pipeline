@@ -114,7 +114,7 @@ def main() -> int:
         # 1. builds from scratch without the network
         r = runner(tmp, "--skip-ingest", "--run-time", "2026-11-20T10:30Z")
         rows = log_rows(tmp)
-        report("--skip-ingest builds from scratch", r.returncode == 0 and [x[2] for x in rows] == ["src/load.py", "src/clean.py", "src/validate.py"]
+        report("--skip-ingest builds from scratch", r.returncode == 0 and [x[2] for x in rows] == [s for s in run_pipeline.STEPS if s != "src/ingest.py"]
                and all(x[3] == 0 for x in rows), "exit %d, steps logged: %s" % (r.returncode, [Path(x[2]).stem for x in rows]))
         report("closing line says OK", r.stdout.strip().splitlines()[-1].startswith("PIPELINE OK"), r.stdout.strip().splitlines()[-1][:60])
         d1 = digests(tmp)
@@ -131,7 +131,7 @@ def main() -> int:
         cols = [x[1] for x in c.execute("PRAGMA table_info(pipeline_run)")]
         n_old = c.execute("SELECT COUNT(*) FROM pipeline_run").fetchone()[0]
         c.close()
-        report("old run log is migrated, old rows kept", r1b.returncode == 0 and "detail" in cols and n_old == 4, "rows %d" % n_old)
+        report("old run log is migrated, old rows kept", r1b.returncode == 0 and "detail" in cols and n_old == 1 + len([s for s in run_pipeline.STEPS if s != "src/ingest.py"]), "rows %d" % n_old)
 
         # 2. reproducible: same run time, same raw data, identical tables
         r2 = runner(tmp, "--skip-ingest", "--run-time", "2026-11-20T10:30Z")
