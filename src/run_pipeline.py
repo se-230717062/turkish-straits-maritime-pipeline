@@ -161,7 +161,7 @@ def main() -> int:
     run_id = uuid.uuid4().hex[:8]
 
     if not acquire_lock():
-        print("PIPELINE NOT RUN: another run is in progress (lock %s). Nothing was run." % LOCK_FILE.name)
+        print("PIPELINE NOT RUN: another run is in progress (%s exists). Nothing was run." % LOCK_FILE.name)
         return EXIT_LOCKED
     try:
         steps = [s for s in STEPS if not (args.skip_ingest and s == "src/ingest.py")]
