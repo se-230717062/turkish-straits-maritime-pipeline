@@ -69,7 +69,13 @@ def size_and_growth(con):
                 days = 99 * counts[name] / per_day if per_day else float("inf")
                 print("  %-22s %10.0f rows per day over %.1f days; 100x its size in about %.0f days (%.1f years)"
                       % (name, per_day, span, days, days / 365))
-    print("  (the AIS span above is the span of the landed data; wave_reading also holds the forecast hours)")
+    print("  (the lines above average over the whole span since the first record, early sparse days included)")
+    last = con.execute("SELECT MAX(observed_at) FROM serving_ais_position").fetchone()[0]
+    if last and "serving_ais_position" in counts:
+        recent = con.execute("SELECT COUNT(*) FROM serving_ais_position WHERE julianday(observed_at) > julianday(?) - 7", (last,)).fetchone()[0] / 7
+        if recent:
+            days = 99 * counts["serving_ais_position"] / recent
+            print("  serving_ais_position, last 7 days: %.0f rows per day; 100x its size in about %.0f days (%.1f years)" % (recent, days, days / 365))
 
 
 def bench(con):
