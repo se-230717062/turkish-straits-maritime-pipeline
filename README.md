@@ -180,3 +180,17 @@ A missed run is healed by the next one for the wave data (the request reaches ba
 
 ### Status
 M5 — pipeline running on a schedule since 2026-11-23.
+
+## Serving layer (M6)
+
+- `serving_wave_point_day`: one row per marine point per local day (Europe/Istanbul), with the additive parts of the wave mean and `is_valid_day`.
+- `serving_ais_position`: one row per AIS position, with `is_trusted`, `is_waiting`, the nearest wave point, `is_near` and the wave height of that hour.
+
+Rules, diagram, history decisions, measurements and the failure drills: [docs/design.md](docs/design.md).
+
+```bash
+python src/run_pipeline.py --skip-ingest   # rebuilds core and serving layer, then validates
+python src/measure.py                      # sizes, plans and times quoted in docs/design.md
+```
+
+Status: M6 — serving layer built by the pipeline since 2026-12-11; design justified in docs/design.md.
