@@ -165,6 +165,8 @@ def main() -> int:
         # ---- validate: all PASS/WARN on clean data, and each STOP can fail
         import build_serving
         build_serving.run(db, out=quiet)           # M6: validate also checks the serving layer, so the sandbox needs one
+        import build_training
+        build_training.run(db, out=quiet)          # M7: ... and the training table
         lines = []
         rc_v = validate.run(db, out=lines.append)
         report("validate on good data", rc_v == 0 and not any(l.startswith("STOP") for l in lines),

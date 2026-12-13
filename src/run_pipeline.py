@@ -25,9 +25,9 @@ from pathlib import Path
 
 from db import ROOT, format_run_time, parse_run_time
 
-STEPS = ["src/ingest.py", "src/load.py", "src/clean.py", "src/build_serving.py", "src/validate.py"]
+STEPS = ["src/ingest.py", "src/load.py", "src/clean.py", "src/build_serving.py", "src/build_training.py", "src/validate.py", "src/train_model.py"]
 # seconds. ingest: AIS stream (AIS_COLLECT_SECONDS, default 600) + marine HTTP with retries (<= 5 x 30 s + back-off) = well under 1500
-TIMEOUT_SECONDS = {"src/ingest.py": 1500, "src/load.py": 600, "src/clean.py": 600, "src/build_serving.py": 600, "src/validate.py": 300}
+TIMEOUT_SECONDS = {"src/ingest.py": 1500, "src/load.py": 600, "src/clean.py": 600, "src/build_serving.py": 600, "src/build_training.py": 300, "src/validate.py": 300, "src/train_model.py": 600}
 LOG_DB = ROOT / os.environ.get("PIPELINE_LOG_DB", "data/pipeline_log.db")
 LOCK_FILE = ROOT / os.environ.get("PIPELINE_LOCK", "data/pipeline.lock")
 LOCK_STALE_SECONDS = 6 * 3600     # a lock whose owner process is gone, or that is older than this, is left over from a crash
@@ -170,6 +170,8 @@ def main() -> int:
             run_id, run_time, ",".join(Path(s).stem for s in steps), " (ingest skipped)" if args.skip_ingest else ""))
         for step in steps:
             extra = ["--rebuild"] if (step == "src/validate.py" and args.skip_ingest) else []
+            if step == "src/train_model.py":
+                extra = ["--run-id", run_id]       # the card names the run that built the training table
             timeout = args.timeout or TIMEOUT_SECONDS[step]
             started = wall()
             code, text = run_step(step, run_time, extra, timeout)

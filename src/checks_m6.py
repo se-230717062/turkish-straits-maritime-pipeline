@@ -12,6 +12,7 @@ from pathlib import Path
 
 import build_serving
 import checks_m5 as K
+import run_pipeline
 from db import connect
 
 RUN_TIME = "2026-11-20T10:30Z"
@@ -57,8 +58,7 @@ def main() -> int:
 
         # a) the pipeline builds the serving layer: exit 0 and the logged steps
         p = K.runner(tmp, "--skip-ingest", "--run-time", RUN_TIME)
-        K.report("a) --skip-ingest: exit 0, steps logged", p.returncode == 0 and steps(tmp) == [
-            ("load", 0), ("clean", 0), ("build_serving", 0), ("validate", 0)], "exit %d, steps %s" % (p.returncode, steps(tmp)))
+        K.report("a) --skip-ingest: exit 0, steps logged", p.returncode == 0 and steps(tmp) == [(Path(s).stem, 0) for s in run_pipeline.STEPS if s != "src/ingest.py"], "exit %d, steps %s" % (p.returncode, steps(tmp)))
         K.report("a) serving checks ran and passed", any(ln.startswith("PASS") and "serving: ais rows = cleaned positions" in ln for ln in validate_lines(p))
                  and not any(ln.startswith("STOP") for ln in validate_lines(p)))
         K.report("a) negative control: no break phrase is a STOP on a healthy run",

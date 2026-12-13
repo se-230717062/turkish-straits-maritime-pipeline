@@ -17,7 +17,7 @@ from db import DEFAULT_DB, ROOT, format_run_time, parse_run_time
 LOG_DB = ROOT / os.environ.get("PIPELINE_LOG_DB", "data/pipeline_log.db")
 
 # ---- thresholds. The schedule is hourly (ops/crontab.txt); each value says why.
-N_STEPS = 5                    # ingest, load, clean, build_serving, validate: a "fully successful" run has this many rows, all exit code 0
+N_STEPS = 7                    # ingest, load, clean, build_serving, build_training, validate, train_model: a "fully successful" run has this many rows, all exit code 0
 LAST_SUCCESS_MAX_HOURS = 3     # 3 x the schedule interval: two missed runs plus slack for a long ingest
 GAP_MAX_HOURS = 2.5            # consecutive runs further apart than this mean at least one missed run (1 h + slack)
 GAP_LOOKBACK_DAYS = 7          # one week of history is what the evidence in docs/pipeline.md covers

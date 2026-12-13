@@ -69,7 +69,7 @@ def make_raw(raw, run_times, revise=True, k_start=0):
 def env_for(tmp, **extra):
     env = dict(os.environ)
     env.update(DB_PATH=str(tmp / "m.db"), RAW_DATA_DIR=str(tmp / "raw"), PIPELINE_LOG_DB=str(tmp / "log.db"),
-               PIPELINE_LOCK=str(tmp / "lock"))
+               PIPELINE_LOCK=str(tmp / "lock"), MODELS_DIR=str(tmp / "models"))
     env.pop("PIPELINE_DRILL", None)
     # An EMPTY key, not a missing one: ingest.py reads .env, and python-dotenv never overrides a variable that is already
     # set (even to ""), so the drills can never use the real key.
