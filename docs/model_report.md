@@ -168,7 +168,7 @@ Read against it: our model is **4.8%** better than the level baseline on the tes
 
 ## 8. Results
 
-Final test set: 2026-12-11 to 2026-12-16 (5 days, 12 rows), looked at once, after every choice was fixed. The same metric for every line: MAE of the waiting share (a share between 0 and 1; 0.01 = one percentage point).
+Final test set: 2026-12-11 to 2026-12-16 (5 days with rows out of a window of 6 local days, 12 rows), looked at once, after every choice was fixed. The same metric for every line: MAE of the waiting share (a share between 0 and 1; 0.01 = one percentage point).
 
 | Forecast | MAE on the final test set | Mean MAE over the rolling origins in the training rows (development) |
 |---|---|---|
