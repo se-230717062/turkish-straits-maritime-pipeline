@@ -1,0 +1,129 @@
+{
+  "target": "share of waiting positions (sog < 0.5 kn) among the trusted positions within 0.5 degrees of the point whose wave height is known, in one local 6-hour block; only blocks with at least 10 such positions have a target",
+  "unit": "one row = one marine point in one local 6-hour block (Europe/Istanbul) whose previous block is also valid",
+  "prediction_time": "the end of the previous block; horizon one block (6 hours)",
+  "built_from_run_id": "3f3525f9",
+  "training_window": [
+    "2026-11-24",
+    "2026-12-10"
+  ],
+  "training_entities": [
+    6,
+    7
+  ],
+  "test_window": [
+    "2026-12-11",
+    "2026-12-16"
+  ],
+  "test_entities": [
+    6,
+    7
+  ],
+  "rows": {
+    "training": 68,
+    "test": 12,
+    "test_days": 5
+  },
+  "features": [
+    "prev_anom",
+    "prev_wave_mean",
+    "blk_1",
+    "blk_2",
+    "blk_3",
+    "(point_key and prev_share are used to build prev_anom; target_block builds blk_1..blk_3)"
+  ],
+  "model": "Pipeline[BaselineAdjusted]: the target as an anomaly from the point's training mean, StandardScaler + Ridge on [anomaly of the previous block, wave of the previous block, block of the day], prediction clipped to [0, 1]",
+  "settings": {
+    "alpha": 100.0
+  },
+  "settings_chosen_by": "alpha from [0.01, 0.1, 1.0, 10.0, 100.0, 1000.0]: the lowest mean MAE over 3 rolling origins inside the training rows (each origin checks the next 2 days and is fitted on the rows before it; ties go to the larger alpha); the test days were not used",
+  "development_scores": {
+    "0.01": 0.0601,
+    "0.1": 0.0601,
+    "1.0": 0.0599,
+    "10.0": 0.0579,
+    "100.0": 0.0546,
+    "1000.0": 0.0555
+  },
+  "development_baselines": {
+    "point_training_mean": 0.0558,
+    "persistence": 0.0834
+  },
+  "baselines": {
+    "point_training_mean": {
+      "definition": "the mean target of each point over the training rows (overall mean for an unseen point)",
+      "values": {
+        "6": 0.904,
+        "7": 0.4056
+      }
+    },
+    "persistence": {
+      "definition": "the waiting share of the previous block (prev_share)"
+    }
+  },
+  "best_baseline": "point_training_mean",
+  "best_baseline_chosen_by": "the lower mean MAE over the same development origins (training rows only)",
+  "metrics": {
+    "metric": "MAE of the waiting share",
+    "model": 0.0639,
+    "point_training_mean": 0.0671,
+    "persistence": 0.074
+  },
+  "training_metrics": {
+    "model": 0.0673,
+    "point_training_mean": 0.0718,
+    "persistence": 0.0804
+  },
+  "uncertainty": "model - point_training_mean, paired bootstrap over the 5 test days, 10,000 resamples: -0.0032 [-0.0115, 0.0036]",
+  "differences": {
+    "point_training_mean": {
+      "difference": -0.0032,
+      "low": -0.0115,
+      "high": 0.0036
+    },
+    "persistence": {
+      "difference": -0.0101,
+      "low": -0.0296,
+      "high": 0.0215
+    }
+  },
+  "ceiling": {
+    "phi": 0.4504,
+    "sqrt_1_minus_phi2": 0.8928,
+    "best_possible_mae_vs_level_baseline": 0.0599,
+    "corr_wave_with_anomaly": -0.1541,
+    "note": "phi and the correlation are computed on the training rows only"
+  },
+  "coefficients": {
+    "prev_anom": 0.0199,
+    "prev_wave_mean": -0.0054,
+    "blk_1": -0.0004,
+    "blk_2": 0.006,
+    "blk_3": -0.0007
+  },
+  "coefficient_range_leave_one_day_out": {
+    "prev_anom": [
+      0.0123,
+      0.0216
+    ],
+    "prev_wave_mean": [
+      -0.0088,
+      -0.0031
+    ],
+    "blk_1": [
+      -0.0032,
+      0.0013
+    ],
+    "blk_2": [
+      0.0026,
+      0.0105
+    ],
+    "blk_3": [
+      -0.0028,
+      0.0021
+    ]
+  },
+  "guard": "fall back to the point's training mean when the previous block's wave lies outside its training range or the point was not seen in training; 0 of 12 test rows fell back (metrics and interval are of the guarded model)",
+  "known_limits": "about 21 independent days of data and 5 test days: intervals are wide; only points 6, 7 have enough positions; AIS is collected for about 10 minutes of each hour, so a block is a sample of its vessels; the wave feature is the latest stored value, not the value known at the prediction time; blocks with fewer than 10 positions have no target, so the model says nothing about quiet periods",
+  "random_seed": 10
+}

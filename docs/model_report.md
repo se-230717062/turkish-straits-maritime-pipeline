@@ -18,7 +18,81 @@
 
 ## 2. The training table
 
-(filled from the model card by `finish_report.py`)
+The step is `src/build_training.py`: it builds the table from the serving layer (`serving_ais_position`), runs in `run_pipeline.py` after `build_serving.py` and before `validate.py`, and is logged in `pipeline_run` like every other step. It drops, recreates and fills the table in one transaction, so a failure keeps the previous table.
+
+| | |
+|---|---|
+| Table | `training_block` |
+| Grain (also written in the CREATE TABLE comment) | one row per marine point per local 6-hour block (the target block) whose previous block is also valid |
+| Rows | 80 (68 training, 12 test) |
+| Target days | 2026-11-24 to 2026-12-16 |
+| Points | 6, 7 |
+
+The STOP checks (`validate.py`, code in `src/training_checks.py`): every target is a unit of the serving layer (the block exists there, with the same count); every feature comes from the time it claims (the calendar block before the target); the feature values equal the serving layer; one row per eligible unit (checked against an independent count); no unit twice; the target equals waiting / n.
+
+**Failure drill.** `python src/drills_m7.py` breaks the step on purpose (`TRAINING_BREAK`, off unless set), runs the pipeline in a sandbox, and records what `validate.py` said and the runner's exit code:
+
+| What we broke | Meaning | What validate.py said | Runner exit code |
+|---|---|---|---|
+| `lag_over_rows` | yesterday taken from the previous ROW (LAG over the filtered rows), not from the calendar | STOP training: every feature comes from the time it claims 35 rows whose feature block is not the calendar block before the target; STOP training: one row per eligible unit table 115 rows, serving layer says 80 | 1 |
+| `same_block` | features taken from the target's own block | STOP training: every feature comes from the time it claims 80 rows whose feature block is not the calendar block before the target; STOP training: feature values equal the serving layer 80 rows whose features differ from the block | 1 |
+| `phantom_row` | a target that is not a unit of the serving layer | STOP training: every target is a unit of the serving layer 1 rows whose target block is not in the serving layer or has a different count; STOP training: feature values equal the serving layer 1 rows whose features differ from the | 1 |
+| `duplicate_row` | the same unit twice: the PRIMARY KEY refuses it and the build aborts |  | 1 |
+
+Full output of the drill:
+
+```
+(copy of the frozen snapshot of data/raw)
+
+### 1. the pipeline builds the training table and trains the model
+exit code: 0 | PIPELINE OK run_id=9578ca07 run_time=2026-11-20T10:30Z (6 steps, all exit code 0)
+steps logged: ['load', 'clean', 'build_serving', 'build_training', 'validate', 'train_model']
+training_block: 80 rows (one per point and local 6-hour block with a valid previous block)
+point 6: 47 rows, target days 2026-11-24 .. 2026-12-16
+point 7: 33 rows, target days 2026-11-24 .. 2026-12-14
+STATUS: COMPLETE (one transaction; previous table kept on failure)
+PASS  training table exists                          training_block found (did build_training.py run?)
+PASS  training: every target is a unit of the serving layer 0 rows whose target block is not in the serving layer or has a different count
+PASS  training: every feature comes from the time it claims 0 rows whose feature block is not the calendar block before the target
+PASS  training: feature values equal the serving layer 0 rows whose features differ from the block they claim to come from
+PASS  training: one row per eligible unit            table 80 rows, serving layer says 80
+PASS  training: no unit twice                        0 units appear more than once
+PASS  training: target share = waiting / n           0 rows where the target contradicts its counts
+model: alpha 100.0 chosen on 3 rolling origins of the training rows (68 training rows, 12 test rows over 5 days)
+test MAE: model 0.0639 | point training mean 0.0671 | persistence 0.0740
+model - point_training_mean: -0.0032 [-0.0115, 0.0036]
+ceiling: phi 0.45, the best possible MAE is about 89% of the level baseline's; guard: 0 test rows fell back
+wrote /var/folders/qr/412br34d5wn8l_70h92fg6qc0000gn/T/tmpgb2b2khf/models/block_share_ridge.joblib and /var/folders/qr/412br34d5wn8l_70h92fg6qc0000gn/T/tmpgb2b2khf/models/block_share_ridge.json
+STATUS: COMPLETE
+run_id of this pipeline run: 9578ca07 | built_from_run_id in the card: 9578ca07 | equal: True
+
+### 2. two runs, same --run-time, same raw data
+exit code: 0 | cards identical apart from built_from_run_id: True
+
+### 3. the training step, broken on purpose (TRAINING_BREAK=<mode>, off by default)
+
+TRAINING_BREAK=lag_over_rows  (yesterday taken from the previous ROW (LAG over the filtered rows), not from the calendar)
+  exit code: 1 | PIPELINE FAILED run_id=9ac5f43e at src/validate.py (exit code 1); later steps did not run
+  STOP  training: every feature comes from the time it claims 35 rows whose feature block is not the calendar block before the target
+  STOP  training: one row per eligible unit            table 115 rows, serving layer says 80
+
+TRAINING_BREAK=same_block  (features taken from the target's own block)
+  exit code: 1 | PIPELINE FAILED run_id=97150a63 at src/validate.py (exit code 1); later steps did not run
+  STOP  training: every feature comes from the time it claims 80 rows whose feature block is not the calendar block before the target
+  STOP  training: feature values equal the serving layer 80 rows whose features differ from the block they claim to come from
+
+TRAINING_BREAK=phantom_row  (a target that is not a unit of the serving layer)
+  exit code: 1 | PIPELINE FAILED run_id=1433108d at src/validate.py (exit code 1); later steps did not run
+  STOP  training: every target is a unit of the serving layer 1 rows whose target block is not in the serving layer or has a different count
+  STOP  training: feature values equal the serving layer 1 rows whose features differ from the block they claim to come from
+  STOP  training: one row per eligible unit            table 81 rows, serving layer says 80
+
+TRAINING_BREAK=duplicate_row  (the same unit twice: the PRIMARY KEY refuses it and the build aborts)
+  exit code: 1 | PIPELINE FAILED run_id=0f2186ae at src/build_training.py (exit code 1); later steps did not run
+  sqlite3.IntegrityError: UNIQUE constraint failed: training_block.point_key, training_block.target_date, training_block.target_block
+
+after the drills, the normal run again: exit code 0
+```
 
 ## 3. Leakage audit
 
@@ -74,23 +148,80 @@ A leak found and removed is evidence of a good audit, not a weakness: the first 
 
 ## 6. Diagnosis
 
-(filled from the model card by `finish_report.py`)
+| Model | Training error (MAE) | Test error (MAE) |
+|---|---|---|
+| Model (ridge on the anomaly, alpha 100) | 0.0673 | 0.0639 |
+| Baseline: the point's training mean | 0.0718 | 0.0671 |
+| Baseline: persistence | 0.0804 | 0.0740 |
+
+The ladder (the penalty grid, mean development MAE over the rolling origins inside the training rows; from the card): alpha 0.01: 0.0601, alpha 0.1: 0.0601, alpha 1.0: 0.0599, alpha 10.0: 0.0579, alpha 100.0: 0.0546, alpha 1000.0: 0.0555. The development MAE of the baselines: point training mean 0.0558, persistence 0.0834.
+
+**Variance?** Training error (0.0673) against test error (0.0639) for the model: no large gap. Leave-one-day-out coefficient ranges, refitted on the training rows (the card): prev_anom [0.0123, 0.0216]; prev_wave_mean [-0.0088, -0.0031]; blk_1 [-0.0032, 0.0013]; blk_2 [0.0026, 0.0105]; blk_3 [-0.0028, 0.0021]; the coefficients keep their sign and stay small when a day is removed.
+**A few rows decide everything?** No: removing any single training day moves no coefficient by more than 0.0093.
+**Remedy:** a penalty is already in the model and it chose the strongest one; more information (more days, more points, the forecast with its versions) is what could change the answer.
 
 ## 7. The ceiling
 
-(filled from the model card by `finish_report.py`)
+phi, computed on the training rows only (how much of a block's deviation from its point's normal carries over to the next block): **0.4504**. The best possible error relative to the level baseline is sqrt(1 - phi^2) = **0.8928**: about 89% of the level baseline's error, that is a best possible MAE of about **0.0599** against 0.0671 for the point's training mean on the test days. The correlation of the strongest feature (the wave of the previous block) with the deviation from the point's normal, on the training rows: -0.1541.
+
+Read against it: our model is **4.8%** better than the level baseline on the test days (0.0639 against 0.0671), and the ceiling allowed about **10.7%**.
 
 ## 8. Results
 
-(filled from the model card by `finish_report.py`)
+Final test set: 2026-12-11 to 2026-12-16 (5 days, 12 rows), looked at once, after every choice was fixed. The same metric for every line: MAE of the waiting share (a share between 0 and 1; 0.01 = one percentage point).
+
+| Forecast | MAE on the final test set | Mean MAE over the rolling origins in the training rows (development) |
+|---|---|---|
+| Model: ridge on the anomaly (alpha 100) | **0.0639** | 0.0546 |
+| Baseline: the point's training mean | 0.0671 | 0.0558 |
+| Baseline: persistence (the previous block) | 0.0740 | 0.0834 |
+
+The development column is what the penalty and the best baseline were chosen on; it is not an estimate of the test error.
 
 ## 9. Uncertainty
 
-(filled from the model card by `finish_report.py`)
+Best baseline: **the point's training mean**, chosen by the lower development MAE (training rows only). The paired difference, model minus baseline, resampling the **5 test days** with whole days drawn at random (10,000 resamples, seed 10):
+
+| Comparison | Difference in MAE | 95% interval |
+|---|---|---|
+| Model - the point's training mean | **-0.0032** | [-0.0115, 0.0036] |
+| Model - persistence (the previous block) | -0.0101 | [-0.0296, 0.0215] |
+
+Why days: the blocks of one day share the same vessels, the same weather and the same collection gaps, so rows within a day are not independent; the day is the independent unit.
+
+The interval of the difference to the best baseline contains zero (or lies above it): **the difference is not established on this test set.** The model is as good as the baseline, which is what the ceiling and the diagnosis predicted. The two intervals of the other baseline and the best one are separate comparisons; two separate intervals that overlap are not a comparison, and none of them is read that way.
 
 ## 10. The model card
 
-(filled from the model card by `finish_report.py`)
+The card is `models/block_share_ridge.json`, written by `src/train_model.py` on every run next to `models/block_share_ridge.joblib`; every number in this report is its number. Its most important fields:
+
+```json
+{
+  "target": "share of waiting positions (sog < 0.5 kn) among the trusted positions within 0.5 degrees of the point whose wave height is known, in one local 6-hour block; only blocks with at least 10 such positions have a target",
+  "unit": "one row = one marine point in one local 6-hour block (Europe/Istanbul) whose previous block is also valid",
+  "prediction_time": "the end of the previous block; horizon one block (6 hours)",
+  "built_from_run_id": "3f3525f9",
+  "training_window": [
+    "2026-11-24",
+    "2026-12-10"
+  ],
+  "test_window": [
+    "2026-12-11",
+    "2026-12-16"
+  ],
+  "settings": {
+    "alpha": 100.0
+  },
+  "metrics": {
+    "metric": "MAE of the waiting share",
+    "model": 0.0639,
+    "point_training_mean": 0.0671,
+    "persistence": 0.074
+  },
+  "uncertainty": "model - point_training_mean, paired bootstrap over the 5 test days, 10,000 resamples: -0.0032 [-0.0115, 0.0036]",
+  "guard": "fall back to the point's training mean when the previous block's wave lies outside its training range or the point was not seen in training; 0 of 12 test rows fell back (metrics and interval are of the guarded model)"
+}
+```
 
 ## 11. What would change the answer
 
