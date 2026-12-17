@@ -194,3 +194,22 @@ python src/measure.py                      # sizes, plans and times quoted in do
 ```
 
 Status: M6 — serving layer built by the pipeline since 2026-12-11; design justified in docs/design.md.
+
+## Model (M7)
+
+We predict the share of waiting vessels near a marine point in a local 6-hour block, from the previous block (waiting share and wave height), one block (6 hours) ahead.
+
+| Forecast | MAE on the final test set |
+|---|---|
+| Model (ridge on the anomaly) | 0.0639 |
+| Baseline: the point's training mean | 0.0671 |
+| Baseline: persistence | 0.0740 |
+
+Model − best baseline: −0.0032 [−0.0115, 0.0036], paired bootstrap over 5 test days: the difference is not established. Details in docs/model_report.md.
+
+```bash
+python src/run_pipeline.py --skip-ingest   # rebuilds serving layer, training table, model and card
+cat models/block_share_ridge.json          # every number in docs/model_report.md
+```
+
+Status: M7 — model trained by the pipeline since 2026-12-13; evaluation in docs/model_report.md.
