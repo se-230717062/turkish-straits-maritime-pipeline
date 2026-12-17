@@ -237,3 +237,7 @@ PASS   freshness: newest landed file      AIS 2026-11-29T19:07Z (1.1 h), marine 
 - **Clock skew.** The run time comes from the machine's clock; a wrong clock stamps files with wrong times. Not checked.
 - **Cleaning decisions change as history grows** (`unusual_high` thresholds), so a flag seen today may be gone tomorrow; this is by design and stated above.
 - **Quiet WARNs.** The WARNs that stay (nav-status conflicts, stuck values) only look at the last 7 days so old events cannot keep them on; a real recurring problem would show up on every run and should then be fixed, not ignored.
+
+## 7. When the model is trained (M7)
+
+src/train_model.py runs on every pipeline run, after validate.py, so that the model and its card always describe the newest training table. Why: it takes about 3.9 seconds on this data (the average in the run log), and the table changes every hour. The numbers of docs/model_report.md do not come from these hourly runs: they come from a frozen rebuild of the raw files (python src/run_pipeline.py --skip-ingest on a snapshot of data/raw), because the hourly card moves with the data.
